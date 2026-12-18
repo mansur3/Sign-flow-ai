@@ -1,0 +1,505 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Connection validation probe (read-only health doc)
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // --- Reusable Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSuperAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'mansurdewan26@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isOrgMember(orgId) {
+      return isVerified() && exists(/databases/$(database)/documents/organizations/$(orgId)/members/$(request.auth.uid));
+    }
+
+    function getMemberRole(orgId) {
+      return get(/databases/$(database)/documents/organizations/$(orgId)/members/$(request.auth.uid)).data.role;
+    }
+
+    function isOrgAdmin(orgId) {
+      return isOrgMember(orgId) && getMemberRole(orgId) in ['org_owner', 'org_admin'];
+    }
+
+    function isOrgCreatorOrAbove(orgId) {
+      return isOrgMember(orgId) && getMemberRole(orgId) in ['org_owner', 'org_admin', 'doc_creator'];
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'activeOrgId', 'mfaEnabled', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() <= 128 && data.uid == request.auth.uid
+        && data.email is string && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && (!('activeOrgId' in data) || (data.activeOrgId is string && data.activeOrgId.size() <= 128))
+        && (!('mfaEnabled' in data) || data.mfaEnabled is bool)
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidOrganization(data) {
+      return data.keys().hasAll(['id', 'name', 'slug', 'jurisdiction', 'subscriptionPlan', 'ownerUid', 'suspended', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'slug', 'jurisdiction', 'subscriptionPlan', 'brandColor', 'signingPolicy', 'retentionDays', 'ownerUid', 'suspended', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 140
+        && data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 80
+        && data.jurisdiction in ['US', 'EU', 'UK', 'IN', 'GLOBAL']
+        && data.subscriptionPlan in ['free', 'professional', 'business', 'enterprise']
+        && (!('brandColor' in data) || (data.brandColor is string && data.brandColor.size() <= 20))
+        && (!('signingPolicy' in data) || data.signingPolicy in ['standard', 'otp_required', 'strict_mfa_qualified'])
+        && (!('retentionDays' in data) || (data.retentionDays is number && data.retentionDays >= 30 && data.retentionDays <= 3650))
+        && data.ownerUid is string && data.ownerUid.size() <= 128
+        && data.suspended is bool
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidOrgMember(data, orgId) {
+      return data.keys().hasAll(['uid', 'orgId', 'email', 'displayName', 'role', 'status', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'orgId', 'email', 'displayName', 'role', 'departmentId', 'status', 'createdAt'])
+        && data.uid is string && data.uid.size() <= 128
+        && data.orgId == orgId
+        && data.email is string && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['org_owner', 'org_admin', 'doc_creator', 'employee', 'auditor']
+        && (!('departmentId' in data) || (data.departmentId is string && data.departmentId.size() <= 128))
+        && data.status in ['active', 'invited', 'suspended']
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidDepartment(data, orgId) {
+      return data.keys().hasAll(['id', 'orgId', 'name', 'code', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['id', 'orgId', 'name', 'code', 'leadEmail', 'createdBy', 'createdAt'])
+        && isValidId(data.id)
+        && data.orgId == orgId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 24
+        && (!('leadEmail' in data) || (data.leadEmail is string && data.leadEmail.size() <= 254))
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidDocumentRecord(data, orgId) {
+      return data.keys().hasAll(['id', 'orgId', 'title', 'category', 'jurisdiction', 'status', 'signingMode', 'version', 'pageCount', 'originalSha256', 'creatorUid', 'creatorEmail', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'orgId', 'title', 'description', 'folder', 'category', 'jurisdiction', 'status', 'signingMode', 'version', 'pageCount', 'originalSha256', 'finalSha256', 'verificationId', 'creatorUid', 'creatorEmail', 'departmentId', 'tags', 'fieldsJson', 'signatoriesJson', 'approvalsJson', 'pdfPayloadBase64', 'finalPdfBase64', 'expiresAt', 'finalizedAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.orgId == orgId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && (!('description' in data) || (data.description is string && data.description.size() <= 1000))
+        && (!('folder' in data) || (data.folder is string && data.folder.size() <= 100))
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && data.jurisdiction in ['US', 'EU', 'UK', 'IN', 'GLOBAL']
+        && data.status in ['draft', 'preparing', 'pending_approval', 'pending_signature', 'partially_signed', 'completed', 'rejected', 'declined', 'expired', 'cancelled', 'archived']
+        && data.signingMode in ['sequential', 'parallel', 'hybrid', 'conditional']
+        && data.version is number && data.version >= 1
+        && data.pageCount is number && data.pageCount >= 1 && data.pageCount <= 200
+        && data.originalSha256 is string && data.originalSha256.size() <= 128
+        && (!('finalSha256' in data) || (data.finalSha256 is string && data.finalSha256.size() <= 128))
+        && (!('verificationId' in data) || (data.verificationId is string && data.verificationId.size() <= 128))
+        && data.creatorUid is string && data.creatorUid.size() <= 128
+        && data.creatorEmail is string && data.creatorEmail.size() <= 254
+        && (!('departmentId' in data) || (data.departmentId is string && data.departmentId.size() <= 128))
+        && (!('tags' in data) || (data.tags is list && data.tags.size() <= 10 && (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 40))))
+        && (!('fieldsJson' in data) || (data.fieldsJson is string && data.fieldsJson.size() <= 64000))
+        && (!('signatoriesJson' in data) || (data.signatoriesJson is string && data.signatoriesJson.size() <= 32000))
+        && (!('approvalsJson' in data) || (data.approvalsJson is string && data.approvalsJson.size() <= 16000))
+        && (!('pdfPayloadBase64' in data) || (data.pdfPayloadBase64 is string && data.pdfPayloadBase64.size() <= 750000))
+        && (!('finalPdfBase64' in data) || (data.finalPdfBase64 is string && data.finalPdfBase64.size() <= 750000))
+        && (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.size() <= 64))
+        && (!('finalizedAt' in data) || (data.finalizedAt is string && data.finalizedAt.size() <= 64))
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidTemplateRecord(data, orgId) {
+      return data.keys().hasAll(['id', 'orgId', 'title', 'category', 'jurisdiction', 'bodyText', 'defaultSigningMode', 'version', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['id', 'orgId', 'title', 'category', 'jurisdiction', 'description', 'bodyText', 'defaultSigningMode', 'approvalRequired', 'version', 'createdBy', 'createdAt'])
+        && isValidId(data.id)
+        && data.orgId == orgId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && data.jurisdiction in ['US', 'EU', 'UK', 'IN', 'GLOBAL']
+        && (!('description' in data) || (data.description is string && data.description.size() <= 800))
+        && data.bodyText is string && data.bodyText.size() >= 1 && data.bodyText.size() <= 24000
+        && data.defaultSigningMode in ['sequential', 'parallel', 'hybrid', 'conditional']
+        && (!('approvalRequired' in data) || data.approvalRequired is bool)
+        && data.version is number && data.version >= 1
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidAuditEvent(data, orgId) {
+      return data.keys().hasAll(['id', 'orgId', 'actorUid', 'actorEmail', 'eventType', 'summary', 'previousHash', 'currentHash', 'createdAt'])
+        && data.keys().hasOnly(['id', 'orgId', 'documentId', 'actorUid', 'actorEmail', 'eventType', 'summary', 'previousHash', 'currentHash', 'metadataSummary', 'createdAt'])
+        && isValidId(data.id)
+        && data.orgId == orgId
+        && (!('documentId' in data) || (data.documentId is string && data.documentId.size() <= 128))
+        && data.actorUid is string && data.actorUid.size() <= 128
+        && data.actorEmail is string && data.actorEmail.size() <= 254
+        && data.eventType is string && data.eventType.size() <= 80
+        && data.summary is string && data.summary.size() <= 400
+        && data.previousHash is string && data.previousHash.size() <= 128
+        && data.currentHash is string && data.currentHash.size() <= 128
+        && (!('metadataSummary' in data) || (data.metadataSummary is string && data.metadataSummary.size() <= 1000))
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidWebhookConfig(data, orgId) {
+      return data.keys().hasAll(['id', 'orgId', 'name', 'endpointUrl', 'active', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['id', 'orgId', 'name', 'endpointUrl', 'events', 'secretHint', 'active', 'createdBy', 'createdAt'])
+        && isValidId(data.id)
+        && data.orgId == orgId
+        && data.name is string && data.name.size() <= 100
+        && data.endpointUrl is string && data.endpointUrl.size() <= 300
+        && (!('events' in data) || (data.events is list && data.events.size() <= 12 && (data.events.size() == 0 || (data.events[0] is string && data.events[0].size() <= 60))))
+        && (!('secretHint' in data) || (data.secretHint is string && data.secretHint.size() <= 40))
+        && data.active is bool
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidNotificationLog(data, orgId) {
+      return data.keys().hasAll(['id', 'orgId', 'recipient', 'channel', 'eventType', 'subject', 'status', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['id', 'orgId', 'documentId', 'recipient', 'channel', 'eventType', 'subject', 'status', 'createdBy', 'createdAt'])
+        && isValidId(data.id)
+        && data.orgId == orgId
+        && (!('documentId' in data) || (data.documentId is string && data.documentId.size() <= 128))
+        && data.recipient is string && data.recipient.size() <= 254
+        && data.channel in ['email', 'sms', 'webhook']
+        && data.eventType is string && data.eventType.size() <= 80
+        && data.subject is string && data.subject.size() <= 200
+        && data.status in ['delivered', 'queued', 'retrying', 'failed']
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidBillingTransaction(data, orgId) {
+      return data.keys().hasAll(['id', 'orgId', 'plan', 'amountUsd', 'invoiceNumber', 'status', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['id', 'orgId', 'plan', 'amountUsd', 'invoiceNumber', 'status', 'createdBy', 'createdAt'])
+        && isValidId(data.id)
+        && data.orgId == orgId
+        && data.plan in ['free', 'professional', 'business', 'enterprise']
+        && data.amountUsd is number && data.amountUsd >= 0
+        && data.invoiceNumber is string && data.invoiceNumber.size() <= 60
+        && data.status in ['paid', 'pending', 'failed']
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidSigningInvite(data) {
+      return data.keys().hasAll(['tokenHash', 'orgId', 'orgName', 'documentId', 'documentTitle', 'signatoryId', 'signatoryEmail', 'signatoryName', 'status', 'expiresAt', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['tokenHash', 'orgId', 'orgName', 'documentId', 'documentTitle', 'signatoryId', 'signatoryEmail', 'signatoryName', 'authPolicy', 'signatureClass', 'status', 'fieldsJson', 'pdfPayloadBase64', 'submittedPayloadJson', 'expiresAt', 'createdBy', 'createdAt'])
+        && isValidId(data.tokenHash)
+        && isValidId(data.orgId)
+        && data.orgName is string && data.orgName.size() <= 140
+        && isValidId(data.documentId)
+        && data.documentTitle is string && data.documentTitle.size() <= 200
+        && data.signatoryId is string && data.signatoryId.size() <= 128
+        && data.signatoryEmail is string && data.signatoryEmail.size() <= 254
+        && data.signatoryName is string && data.signatoryName.size() <= 120
+        && (!('authPolicy' in data) || data.authPolicy in ['email_link', 'email_otp', 'mfa', 'certificate'])
+        && (!('signatureClass' in data) || data.signatureClass in ['electronic', 'advanced', 'qualified', 'certificate'])
+        && data.status in ['pending', 'submitted', 'declined', 'expired']
+        && (!('fieldsJson' in data) || (data.fieldsJson is string && data.fieldsJson.size() <= 32000))
+        && (!('pdfPayloadBase64' in data) || (data.pdfPayloadBase64 is string && data.pdfPayloadBase64.size() <= 750000))
+        && (!('submittedPayloadJson' in data) || (data.submittedPayloadJson is string && data.submittedPayloadJson.size() <= 64000))
+        && data.expiresAt is string && data.expiresAt.size() <= 64
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidVerificationRecord(data) {
+      return data.keys().hasAll(['verificationId', 'orgId', 'orgName', 'documentId', 'documentTitle', 'originalSha256', 'finalSha256', 'requiredSignatories', 'completedSignatures', 'finalizedAt', 'createdBy'])
+        && data.keys().hasOnly(['verificationId', 'orgId', 'orgName', 'documentId', 'documentTitle', 'jurisdiction', 'originalSha256', 'finalSha256', 'requiredSignatories', 'completedSignatures', 'signatureClass', 'manifestJson', 'finalizedAt', 'createdBy'])
+        && isValidId(data.verificationId)
+        && isValidId(data.orgId)
+        && data.orgName is string && data.orgName.size() <= 140
+        && isValidId(data.documentId)
+        && data.documentTitle is string && data.documentTitle.size() <= 200
+        && (!('jurisdiction' in data) || (data.jurisdiction is string && data.jurisdiction.size() <= 20))
+        && data.originalSha256 is string && data.originalSha256.size() <= 128
+        && data.finalSha256 is string && data.finalSha256.size() <= 128
+        && data.requiredSignatories is number && data.requiredSignatories >= 0
+        && data.completedSignatures is number && data.completedSignatures >= 0
+        && (!('signatureClass' in data) || (data.signatureClass is string && data.signatureClass.size() <= 40))
+        && (!('manifestJson' in data) || (data.manifestJson is string && data.manifestJson.size() <= 32000))
+        && data.finalizedAt is string && data.finalizedAt.size() <= 64
+        && data.createdBy is string && data.createdBy.size() <= 128;
+    }
+
+    // --- Collection Rules ---
+
+    match /admins/{adminUid} {
+      allow get: if isOwner(adminUid) || isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create, update, delete: if isSuperAdmin();
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(userId) && isOwner(userId) && isValidUserProfile(incoming());
+      allow update: if isValidId(userId)
+        && (isOwner(userId) || isSuperAdmin())
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'activeOrgId', 'mfaEnabled', 'updatedAt']);
+      allow delete: if isSuperAdmin();
+    }
+
+    match /organizations/{orgId} {
+      allow get: if isValidId(orgId) && (isOrgMember(orgId) || isSuperAdmin());
+      allow list: if isSuperAdmin() || (isVerified() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isValidId(orgId)
+        && isVerified()
+        && isValidOrganization(incoming())
+        && incoming().id == orgId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().suspended == false;
+      allow update: if isValidId(orgId)
+        && isValidOrganization(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          isSuperAdmin() ||
+          (isOrgAdmin(orgId) && incoming().suspended == existing().suspended && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'slug', 'jurisdiction', 'subscriptionPlan', 'brandColor', 'signingPolicy', 'retentionDays', 'updatedAt']))
+        );
+      allow delete: if isValidId(orgId) && isSuperAdmin();
+
+      match /members/{memberId} {
+        allow get: if isValidId(memberId) && (isOrgMember(orgId) || isSuperAdmin() || isOwner(memberId));
+        allow list: if isOrgMember(orgId) || isSuperAdmin();
+        allow create: if isValidId(memberId)
+          && isVerified()
+          && isValidOrgMember(incoming(), orgId)
+          && incoming().uid == memberId
+          && (
+            isSuperAdmin() ||
+            isOrgAdmin(orgId) ||
+            (
+              memberId == request.auth.uid
+              && incoming().role == 'org_owner'
+              && getAfter(/databases/$(database)/documents/organizations/$(orgId)).data.ownerUid == request.auth.uid
+            )
+          );
+        allow update: if isValidId(memberId)
+          && isValidOrgMember(incoming(), orgId)
+          && incoming().uid == existing().uid
+          && incoming().orgId == existing().orgId
+          && incoming().createdAt == existing().createdAt
+          && (isSuperAdmin() || isOrgAdmin(orgId))
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'departmentId', 'status']);
+        allow delete: if isValidId(memberId) && (isSuperAdmin() || isOrgAdmin(orgId));
+      }
+
+      match /departments/{deptId} {
+        allow get: if isValidId(deptId) && (isOrgMember(orgId) || isSuperAdmin());
+        allow list: if isOrgMember(orgId) || isSuperAdmin();
+        allow create: if isValidId(deptId)
+          && isValidDepartment(incoming(), orgId)
+          && incoming().id == deptId
+          && incoming().createdBy == request.auth.uid
+          && (isOrgAdmin(orgId) || isSuperAdmin());
+        allow update: if isValidId(deptId)
+          && isValidDepartment(incoming(), orgId)
+          && incoming().id == existing().id
+          && incoming().orgId == existing().orgId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && (isOrgAdmin(orgId) || isSuperAdmin())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'leadEmail']);
+        allow delete: if isValidId(deptId) && (isOrgAdmin(orgId) || isSuperAdmin());
+      }
+
+      match /documents/{docId} {
+        allow get: if isValidId(docId) && (isOrgMember(orgId) || isSuperAdmin());
+        allow list: if isOrgMember(orgId) || isSuperAdmin();
+        allow create: if isValidId(docId)
+          && isValidDocumentRecord(incoming(), orgId)
+          && incoming().id == docId
+          && incoming().creatorUid == request.auth.uid
+          && (isOrgCreatorOrAbove(orgId) || isSuperAdmin());
+        allow update: if isValidId(docId)
+          && isValidDocumentRecord(incoming(), orgId)
+          && incoming().id == existing().id
+          && incoming().orgId == existing().orgId
+          && incoming().creatorUid == existing().creatorUid
+          && incoming().createdAt == existing().createdAt
+          && (
+            isSuperAdmin() ||
+            (
+              isOrgAdmin(orgId)
+              && existing().status == 'completed'
+              && incoming().status == 'archived'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            ) ||
+            (
+              isOrgMember(orgId)
+              && existing().status != 'completed'
+              && existing().status != 'archived'
+              && (
+                (isOrgCreatorOrAbove(orgId)
+                  && (existing().status in ['draft', 'preparing'] || (incoming().originalSha256 == existing().originalSha256 && (!('pdfPayloadBase64' in incoming()) || incoming().pdfPayloadBase64 == existing().get('pdfPayloadBase64', ''))))
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'folder', 'category', 'jurisdiction', 'status', 'signingMode', 'version', 'pageCount', 'originalSha256', 'finalSha256', 'verificationId', 'departmentId', 'tags', 'fieldsJson', 'signatoriesJson', 'approvalsJson', 'pdfPayloadBase64', 'finalPdfBase64', 'expiresAt', 'finalizedAt', 'updatedAt'])) ||
+                (getMemberRole(orgId) == 'employee' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'signatoriesJson', 'fieldsJson', 'finalSha256', 'verificationId', 'finalPdfBase64', 'finalizedAt', 'updatedAt']))
+              )
+            )
+          );
+        allow delete: if isValidId(docId) && (isOrgAdmin(orgId) || isSuperAdmin()) && existing().status != 'completed';
+      }
+
+      match /templates/{templateId} {
+        allow get: if isValidId(templateId) && (isOrgMember(orgId) || isSuperAdmin());
+        allow list: if isOrgMember(orgId) || isSuperAdmin();
+        allow create: if isValidId(templateId)
+          && isValidTemplateRecord(incoming(), orgId)
+          && incoming().id == templateId
+          && incoming().createdBy == request.auth.uid
+          && (isOrgCreatorOrAbove(orgId) || isSuperAdmin());
+        allow update: if isValidId(templateId)
+          && isValidTemplateRecord(incoming(), orgId)
+          && incoming().id == existing().id
+          && incoming().orgId == existing().orgId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && (isOrgCreatorOrAbove(orgId) || isSuperAdmin())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'jurisdiction', 'description', 'bodyText', 'defaultSigningMode', 'approvalRequired', 'version']);
+        allow delete: if isValidId(templateId) && (isOrgAdmin(orgId) || isSuperAdmin());
+      }
+
+      match /auditEvents/{eventId} {
+        allow get: if isValidId(eventId) && (isOrgMember(orgId) || isSuperAdmin());
+        allow list: if isOrgMember(orgId) || isSuperAdmin();
+        allow create: if isValidId(eventId)
+          && isValidAuditEvent(incoming(), orgId)
+          && incoming().id == eventId
+          && incoming().actorUid == request.auth.uid
+          && (isOrgMember(orgId) || isSuperAdmin());
+        allow update, delete: if false;
+      }
+
+      match /webhooks/{webhookId} {
+        allow get: if isValidId(webhookId) && (isOrgAdmin(orgId) || isSuperAdmin());
+        allow list: if isOrgAdmin(orgId) || isSuperAdmin();
+        allow create: if isValidId(webhookId)
+          && isValidWebhookConfig(incoming(), orgId)
+          && incoming().id == webhookId
+          && incoming().createdBy == request.auth.uid
+          && (isOrgAdmin(orgId) || isSuperAdmin());
+        allow update: if isValidId(webhookId)
+          && isValidWebhookConfig(incoming(), orgId)
+          && incoming().id == existing().id
+          && incoming().orgId == existing().orgId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && (isOrgAdmin(orgId) || isSuperAdmin())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'endpointUrl', 'events', 'active']);
+        allow delete: if isValidId(webhookId) && (isOrgAdmin(orgId) || isSuperAdmin());
+      }
+
+      match /notifications/{notifId} {
+        allow get: if isValidId(notifId) && (isOrgMember(orgId) || isSuperAdmin());
+        allow list: if isOrgMember(orgId) || isSuperAdmin();
+        allow create: if isValidId(notifId)
+          && isValidNotificationLog(incoming(), orgId)
+          && incoming().id == notifId
+          && incoming().createdBy == request.auth.uid
+          && (isOrgCreatorOrAbove(orgId) || isSuperAdmin());
+        allow update, delete: if false;
+      }
+
+      match /billing/{txId} {
+        allow get: if isValidId(txId) && (isOrgAdmin(orgId) || isSuperAdmin());
+        allow list: if isOrgAdmin(orgId) || isSuperAdmin();
+        allow create: if isValidId(txId)
+          && isValidBillingTransaction(incoming(), orgId)
+          && incoming().id == txId
+          && incoming().createdBy == request.auth.uid
+          && (isOrgAdmin(orgId) || isSuperAdmin());
+        allow update, delete: if false;
+      }
+    }
+
+    match /signingInvites/{tokenHash} {
+      // External signatories access strictly by unguessable SHA-256 tokenHash; never list
+      allow get: if isValidId(tokenHash);
+      allow list: if isVerified() && resource.data.createdBy == request.auth.uid;
+      allow create: if isValidId(tokenHash)
+        && isVerified()
+        && isValidSigningInvite(incoming())
+        && incoming().tokenHash == tokenHash
+        && incoming().createdBy == request.auth.uid
+        && incoming().status == 'pending'
+        && isOrgCreatorOrAbove(incoming().orgId);
+      allow update: if isValidId(tokenHash)
+        && isValidSigningInvite(incoming())
+        && incoming().tokenHash == existing().tokenHash
+        && incoming().orgId == existing().orgId
+        && incoming().documentId == existing().documentId
+        && incoming().signatoryId == existing().signatoryId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && (
+          // One-time external execution submission while pending
+          (existing().status == 'pending'
+            && incoming().status in ['submitted', 'declined']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'submittedPayloadJson'])) ||
+          // Org creator/admin sync or expiry
+          (isOrgCreatorOrAbove(existing().orgId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'fieldsJson', 'submittedPayloadJson']))
+        );
+      allow delete: if isValidId(tokenHash) && (isOrgAdmin(existing().orgId) || isSuperAdmin());
+    }
+
+    match /verifications/{verificationId} {
+      // Public/authorized verifier lookup by exact Verification ID
+      allow get: if isValidId(verificationId);
+      allow list: if isSuperAdmin() || (isVerified() && resource.data.createdBy == request.auth.uid);
+      allow create: if isValidId(verificationId)
+        && isVerified()
+        && isValidVerificationRecord(incoming())
+        && incoming().verificationId == verificationId
+        && incoming().createdBy == request.auth.uid
+        && (isOrgMember(incoming().orgId) || isSuperAdmin());
+      allow update, delete: if false;
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "SignFlow Enterprise",
+  "description": "Enterprise Document Management and Electronic Signature Verification Platform with multi-tenant workspaces, interactive PDF field placement, cryptographic SHA-256 verification, and tamper-evident legal evidence packages.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

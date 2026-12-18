@@ -1,0 +1,292 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile and active workspace preference",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "activeOrgId": { "type": "string", "maxLength": 128 },
+        "mfaEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "Organization": {
+      "title": "Organization",
+      "description": "Isolated enterprise tenant workspace",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 140 },
+        "slug": { "type": "string", "maxLength": 80 },
+        "jurisdiction": { "type": "string", "enum": ["US", "EU", "UK", "IN", "GLOBAL"] },
+        "subscriptionPlan": { "type": "string", "enum": ["free", "professional", "business", "enterprise"] },
+        "brandColor": { "type": "string", "maxLength": 20 },
+        "signingPolicy": { "type": "string", "enum": ["standard", "otp_required", "strict_mfa_qualified"] },
+        "retentionDays": { "type": "number" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "suspended": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "slug", "jurisdiction", "subscriptionPlan", "ownerUid", "suspended", "createdAt", "updatedAt"]
+    },
+    "OrgMember": {
+      "title": "OrgMember",
+      "description": "Tenant-scoped user membership and granular RBAC role",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["org_owner", "org_admin", "doc_creator", "employee", "auditor"] },
+        "departmentId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["active", "invited", "suspended"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "orgId", "email", "displayName", "role", "status", "createdAt"]
+    },
+    "Department": {
+      "title": "Department",
+      "description": "Organizational department unit",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 100 },
+        "code": { "type": "string", "maxLength": 24 },
+        "leadEmail": { "type": "string", "maxLength": 254 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orgId", "name", "code", "createdBy", "createdAt"]
+    },
+    "DocumentRecord": {
+      "title": "DocumentRecord",
+      "description": "Enterprise document metadata, workflow state, and cryptographic hashes",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "folder": { "type": "string", "maxLength": 100 },
+        "category": { "type": "string", "maxLength": 80 },
+        "jurisdiction": { "type": "string", "enum": ["US", "EU", "UK", "IN", "GLOBAL"] },
+        "status": { "type": "string", "enum": ["draft", "preparing", "pending_approval", "pending_signature", "partially_signed", "completed", "rejected", "declined", "expired", "cancelled", "archived"] },
+        "signingMode": { "type": "string", "enum": ["sequential", "parallel", "hybrid", "conditional"] },
+        "version": { "type": "number" },
+        "pageCount": { "type": "number" },
+        "originalSha256": { "type": "string", "maxLength": 128 },
+        "finalSha256": { "type": "string", "maxLength": 128 },
+        "verificationId": { "type": "string", "maxLength": 128 },
+        "creatorUid": { "type": "string", "maxLength": 128 },
+        "creatorEmail": { "type": "string", "maxLength": 254 },
+        "departmentId": { "type": "string", "maxLength": 128 },
+        "tags": { "type": "array" },
+        "fieldsJson": { "type": "string", "maxLength": 64000 },
+        "signatoriesJson": { "type": "string", "maxLength": 32000 },
+        "approvalsJson": { "type": "string", "maxLength": 16000 },
+        "pdfPayloadBase64": { "type": "string", "maxLength": 750000 },
+        "finalPdfBase64": { "type": "string", "maxLength": 750000 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "finalizedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orgId", "title", "category", "jurisdiction", "status", "signingMode", "version", "pageCount", "originalSha256", "creatorUid", "creatorEmail", "createdAt", "updatedAt"]
+    },
+    "TemplateRecord": {
+      "title": "TemplateRecord",
+      "description": "Reusable organizational agreement template",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 80 },
+        "jurisdiction": { "type": "string", "enum": ["US", "EU", "UK", "IN", "GLOBAL"] },
+        "description": { "type": "string", "maxLength": 800 },
+        "bodyText": { "type": "string", "maxLength": 24000 },
+        "defaultSigningMode": { "type": "string", "enum": ["sequential", "parallel", "hybrid", "conditional"] },
+        "approvalRequired": { "type": "boolean" },
+        "version": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orgId", "title", "category", "jurisdiction", "bodyText", "defaultSigningMode", "version", "createdBy", "createdAt"]
+    },
+    "AuditEvent": {
+      "title": "AuditEvent",
+      "description": "Append-only cryptographically chained audit trail record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 128 },
+        "documentId": { "type": "string", "maxLength": 128 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 254 },
+        "eventType": { "type": "string", "maxLength": 80 },
+        "summary": { "type": "string", "maxLength": 400 },
+        "previousHash": { "type": "string", "maxLength": 128 },
+        "currentHash": { "type": "string", "maxLength": 128 },
+        "metadataSummary": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orgId", "actorUid", "actorEmail", "eventType", "summary", "previousHash", "currentHash", "createdAt"]
+    },
+    "SigningInvite": {
+      "title": "SigningInvite",
+      "description": "Token-hashed external/internal signing envelope session",
+      "type": "object",
+      "properties": {
+        "tokenHash": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 128 },
+        "orgName": { "type": "string", "maxLength": 140 },
+        "documentId": { "type": "string", "maxLength": 128 },
+        "documentTitle": { "type": "string", "maxLength": 200 },
+        "signatoryId": { "type": "string", "maxLength": 128 },
+        "signatoryEmail": { "type": "string", "maxLength": 254 },
+        "signatoryName": { "type": "string", "maxLength": 120 },
+        "authPolicy": { "type": "string", "enum": ["email_link", "email_otp", "mfa", "certificate"] },
+        "signatureClass": { "type": "string", "enum": ["electronic", "advanced", "qualified", "certificate"] },
+        "status": { "type": "string", "enum": ["pending", "submitted", "declined", "expired"] },
+        "fieldsJson": { "type": "string", "maxLength": 32000 },
+        "pdfPayloadBase64": { "type": "string", "maxLength": 750000 },
+        "submittedPayloadJson": { "type": "string", "maxLength": 64000 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tokenHash", "orgId", "orgName", "documentId", "documentTitle", "signatoryId", "signatoryEmail", "signatoryName", "status", "expiresAt", "createdBy", "createdAt"]
+    },
+    "VerificationRecord": {
+      "title": "VerificationRecord",
+      "description": "Publicly verifiable cryptographic document integrity registry entry",
+      "type": "object",
+      "properties": {
+        "verificationId": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 128 },
+        "orgName": { "type": "string", "maxLength": 140 },
+        "documentId": { "type": "string", "maxLength": 128 },
+        "documentTitle": { "type": "string", "maxLength": 200 },
+        "jurisdiction": { "type": "string", "maxLength": 20 },
+        "originalSha256": { "type": "string", "maxLength": 128 },
+        "finalSha256": { "type": "string", "maxLength": 128 },
+        "requiredSignatories": { "type": "number" },
+        "completedSignatures": { "type": "number" },
+        "signatureClass": { "type": "string", "maxLength": 40 },
+        "manifestJson": { "type": "string", "maxLength": 32000 },
+        "finalizedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["verificationId", "orgId", "orgName", "documentId", "documentTitle", "originalSha256", "finalSha256", "requiredSignatories", "completedSignatures", "finalizedAt", "createdBy"]
+    },
+    "WebhookConfig": {
+      "title": "WebhookConfig",
+      "description": "Organization API webhook subscription and key metadata",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 100 },
+        "endpointUrl": { "type": "string", "maxLength": 300 },
+        "events": { "type": "array" },
+        "secretHint": { "type": "string", "maxLength": 40 },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orgId", "name", "endpointUrl", "active", "createdBy", "createdAt"]
+    },
+    "NotificationLog": {
+      "title": "NotificationLog",
+      "description": "Tracked notification delivery record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 128 },
+        "documentId": { "type": "string", "maxLength": 128 },
+        "recipient": { "type": "string", "maxLength": 254 },
+        "channel": { "type": "string", "enum": ["email", "sms", "webhook"] },
+        "eventType": { "type": "string", "maxLength": 80 },
+        "subject": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["delivered", "queued", "retrying", "failed"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orgId", "recipient", "channel", "eventType", "subject", "status", "createdBy", "createdAt"]
+    },
+    "BillingTransaction": {
+      "title": "BillingTransaction",
+      "description": "Isolated SaaS subscription and invoice ledger record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 128 },
+        "plan": { "type": "string", "enum": ["free", "professional", "business", "enterprise"] },
+        "amountUsd": { "type": "number" },
+        "invoiceNumber": { "type": "string", "maxLength": 60 },
+        "status": { "type": "string", "enum": ["paid", "pending", "failed"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orgId", "plan", "amountUsd", "invoiceNumber", "status", "createdBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles isolated to the owner or super admin"
+    },
+    "/organizations/{orgId}": {
+      "schema": { "$ref": "#/entities/Organization" },
+      "description": "Isolated enterprise tenant workspaces"
+    },
+    "/organizations/{orgId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/OrgMember" },
+      "description": "Tenant memberships keyed by Firebase UID"
+    },
+    "/organizations/{orgId}/departments/{deptId}": {
+      "schema": { "$ref": "#/entities/Department" },
+      "description": "Tenant departments"
+    },
+    "/organizations/{orgId}/documents/{docId}": {
+      "schema": { "$ref": "#/entities/DocumentRecord" },
+      "description": "Tenant documents, workflows, fields, and PDF binary payloads"
+    },
+    "/organizations/{orgId}/templates/{templateId}": {
+      "schema": { "$ref": "#/entities/TemplateRecord" },
+      "description": "Reusable organizational agreement templates"
+    },
+    "/organizations/{orgId}/auditEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/AuditEvent" },
+      "description": "Append-only tamper-evident audit trail"
+    },
+    "/organizations/{orgId}/webhooks/{webhookId}": {
+      "schema": { "$ref": "#/entities/WebhookConfig" },
+      "description": "Tenant webhook and integration settings"
+    },
+    "/organizations/{orgId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/NotificationLog" },
+      "description": "Tenant notification dispatch records"
+    },
+    "/organizations/{orgId}/billing/{txId}": {
+      "schema": { "$ref": "#/entities/BillingTransaction" },
+      "description": "Tenant subscription billing transactions"
+    },
+    "/signingInvites/{tokenHash}": {
+      "schema": { "$ref": "#/entities/SigningInvite" },
+      "description": "Cryptographically hashed single-signatory execution envelope"
+    },
+    "/verifications/{verificationId}": {
+      "schema": { "$ref": "#/entities/VerificationRecord" },
+      "description": "Registered finalized document hashes for integrity verification"
+    }
+  }
+}
